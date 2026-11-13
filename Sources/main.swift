@@ -277,9 +277,15 @@ final class AppController: NSObject, NSApplicationDelegate, BarDelegate {
         let left = launchers.filter { leftLaunchers.contains($0.key) }, right = launchers.filter { !leftLaunchers.contains($0.key) }
         launcherSides = (left.map(\.key), right.map(\.key))
 
+        // Window buttons follow the launcher order, so an app's windows land in the same place however the apps were started
+        let appKey = { (id: WindowID) in self.meta[id.pid]?.key }
+        let ranked = launcherOrder.keys
+        launcherOrder.rank(order.sorted(shown.map(\.id)).compactMap(appKey), known: pins.map(\.key))
+        if launcherOrder.keys != ranked { UserDefaults.standard.set(launcherOrder.keys, forKey: Self.launcherOrderDefaultsKey) }
+
         for display in displays {
             guard let bar = bars[display.uuid], !bar.isDragging else { continue }
-            let ids = order.sorted(shown.filter { $0.display == display.uuid }.map(\.id))
+            let ids = launcherOrder.grouped(order.sorted(shown.filter { $0.display == display.uuid }.map(\.id)), app: appKey)
             let items = ids.compactMap { id -> BarItem? in
                 guard let window = windows[id] else { return nil }
                 let app = meta[id.pid]
@@ -354,6 +360,14 @@ final class AppController: NSObject, NSApplicationDelegate, BarDelegate {
 
     func bar(_ bar: Bar, movedApp key: String, to index: Int, among keys: [String], left: Bool) {
         moveLauncher(key, to: index, among: keys, left: left)
+    }
+
+    func bar(_ bar: Bar, movedWindowsOf key: String, to index: Int, among keys: [String]) {
+        guard !key.hasPrefix("pid:") else { return }
+        let ranked = { (key: String) in !key.hasPrefix("pid:") }
+        let index = keys.filter { $0 != key }.prefix(index).filter(ranked).count
+        launcherOrder.move(key, to: index, among: keys.filter(ranked), known: pins.map(\.key))
+        UserDefaults.standard.set(launcherOrder.keys, forKey: Self.launcherOrderDefaultsKey)
     }
 
     /// Puts an app's launcher at `index` among `keys`, the launchers shown on the side it goes to.

@@ -31,6 +31,8 @@ protocol BarDelegate: AnyObject {
     func bar(_ bar: Bar, arranged ids: [WindowID])
     /// `keys` are the launchers the bar shows on the side the app was dropped on, `left` that side.
     func bar(_ bar: Bar, movedApp key: String, to index: Int, among keys: [String], left: Bool)
+    /// An app's window buttons moved as a group to `index` among the other apps; `keys` are the apps the bar shows, in their current order.
+    func bar(_ bar: Bar, movedWindowsOf key: String, to index: Int, among keys: [String])
     func barDragDidEnd(_ bar: Bar)
     func bar(_ bar: Bar, menuFor id: WindowID) -> NSMenu
     func bar(_ bar: Bar, menuFor launcher: Launcher) -> NSMenu
@@ -403,6 +405,16 @@ final class WindowMenuRow: NSView {
 
 final class BarBackground: NSVisualEffectView {
     var contextMenu: (() -> NSMenu?)?
+    var pointerInside: ((Bool) -> Void)?
+
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) { pointerInside?(true) }
+    override func mouseExited(with event: NSEvent) { pointerInside?(false) }
 
     override func rightMouseDown(with event: NSEvent) {
         if let menu = contextMenu?() { NSMenu.popUpContextMenu(menu, with: event, for: self) }
@@ -455,6 +467,10 @@ final class Bar {
     private var overflowItems: [BarItem] = []
     private var slots: [CGFloat] = []
     private var buttonWidth: CGFloat = 0
+    /// While the pointer is on the bar, window buttons keep their width when windows close, so the next button slides
+    /// under the pointer, as Chrome does with tabs. The bar lays out again when the pointer leaves.
+    private var heldWidth: CGFloat?
+    private var combinedApps: Set<String> = []
     private var content: (left: [Launcher], right: [Launcher], items: [BarItem], trusted: Bool) = ([], [], [], true)
     /// The launchers at the bar's left end, before the window buttons, and at its right end, after them.
     private var shownLeft: [Launcher] = []
@@ -489,6 +505,11 @@ final class Bar {
         background.blendingMode = .behindWindow
         background.state = .active
         background.contextMenu = { [weak self] in self.flatMap { $0.delegate?.barMenu($0) } }
+        background.pointerInside = { [weak self] inside in
+            guard let self else { return }
+            heldWidth = inside && buttonWidth > 0 ? buttonWidth : nil
+            if !inside { update(left: content.left, right: content.right, items: content.items, trusted: content.trusted) }
+        }
         for box in [separator, leftSeparator] {
             box.boxType = .separator
             background.addSubview(box)
@@ -555,7 +576,8 @@ final class Bar {
         }
         let visibleItems = trusted ? items : []
 
-        let combined = BarLayout.combined(visibleItems.map(\.app), available: windowsEnd - x, gap: gap)
+        let combined = BarLayout.combined(visibleItems.map(\.app), available: windowsEnd - x, gap: gap, previous: combinedApps)
+        combinedApps = combined
         var entries: [Entry] = []
         var groupIndex: [String: Int] = [:]
         for item in visibleItems {
@@ -570,8 +592,10 @@ final class Bar {
         let layout = BarLayout.windows(count: entries.count, available: windowsEnd - x, gap: gap)
         shownEntries = Array(entries.prefix(layout.shown))
         overflowItems = entries.dropFirst(layout.shown).flatMap(\.items)
-        buttonWidth = layout.width
-        slots = shownEntries.indices.map { x + CGFloat($0) * (layout.width + gap) }
+        let buttonsWidth = heldWidth.map { min($0, layout.width) } ?? layout.width
+        if heldWidth != nil, buttonsWidth > 0 { heldWidth = buttonsWidth }
+        buttonWidth = buttonsWidth
+        slots = shownEntries.indices.map { x + CGFloat($0) * (buttonsWidth + gap) }
 
         let alive = Set(shownEntries.map(\.id))
         for (id, button) in windowButtons where !alive.contains(id) {
@@ -579,7 +603,7 @@ final class Bar {
             windowButtons[id] = nil
         }
         for (index, entry) in shownEntries.enumerated() {
-            let frame = NSRect(x: slots[index], y: 0, width: layout.width, height: height)
+            let frame = NSRect(x: slots[index], y: 0, width: buttonsWidth, height: height)
             let first = entry.items[0], group = entry.items.count > 1
             let button = windowButtons[entry.id] ?? add(BarButton(kind: .window, bar: self))
             let isNew = windowButtons[entry.id] == nil
@@ -599,7 +623,7 @@ final class Bar {
         overflowButton.isHidden = overflowItems.isEmpty
         if !overflowItems.isEmpty {
             if overflowButton.superview == nil { background.addSubview(overflowButton) }
-            let overflowX = shownEntries.isEmpty ? x : slots[shownEntries.count - 1] + layout.width + gap
+            let overflowX = shownEntries.isEmpty ? x : slots[shownEntries.count - 1] + buttonsWidth + gap
             overflowButton.configure(icon: nil, title: "+\(overflowItems.count)", toolTip: "\(overflowItems.count) more windows")
             overflowButton.frame = NSRect(x: overflowX, y: 0, width: 44, height: height)
         }
@@ -637,12 +661,10 @@ final class Bar {
             button.frame.origin.x = min(max(current.originX + dx, first), last)
             current.target = slot(at: button.frame.midX, in: slots, width: buttonWidth)
             drag = current
-            let target = current.target
-            guard target != previous.0 else { return }
-            let others = shownEntries.filter { $0.id != id }.compactMap { windowButtons[$0.id] }
+            guard current.target != previous.0, let moved = arrangement(moving: id, to: current.target) else { return }
             animate {
-                for (index, other) in others.enumerated() {
-                    other.animator().frame.origin.x = slots[index < target ? index : index + 1]
+                for (index, entry) in moved.entries.enumerated() where entry.id != id {
+                    windowButtons[entry.id]?.animator().frame.origin.x = slots[index]
                 }
             }
         case .app(let key):
@@ -729,16 +751,44 @@ final class Bar {
         if commit {
             switch finished.item {
             case .window(let id):
-                var entries = shownEntries
-                if let from = entries.firstIndex(where: { $0.id == id }) {
-                    entries.insert(entries.remove(at: from), at: finished.target)
-                    delegate?.bar(self, arranged: entries.flatMap { $0.items.map(\.id) })
+                if let moved = arrangement(moving: id, to: finished.target) {
+                    if let group = moved.group {
+                        delegate?.bar(self, movedWindowsOf: group.app, to: group.index, among: Bar.apps(of: shownEntries))
+                    } else {
+                        delegate?.bar(self, arranged: moved.entries.flatMap { $0.items.map(\.id) })
+                    }
                 }
             case .app(let key):
                 delegate?.bar(self, movedApp: key, to: finished.target, among: (finished.left ? shownLeft : shownRight).map(\.key), left: finished.left)
             }
         }
         delegate?.barDragDidEnd(self)
+    }
+
+    /// The window buttons after dropping `id` at slot `target`. Inside its app's buttons it moves alone. Anywhere else
+    /// all of its app's buttons move, to the nearest place between two apps; `group` then says where among the other apps.
+    private func arrangement(moving id: WindowID, to target: Int) -> (entries: [Entry], group: (app: String, index: Int)?)? {
+        guard let from = shownEntries.firstIndex(where: { $0.id == id }) else { return nil }
+        let app = shownEntries[from].items[0].app
+        let mine = shownEntries.indices.filter { shownEntries[$0].items[0].app == app }
+        guard let low = mine.first, let high = mine.last else { return nil }
+        if (low...high).contains(target) {
+            var entries = shownEntries
+            entries.insert(entries.remove(at: from), at: target)
+            return (entries, nil)
+        }
+        let group = shownEntries.filter { $0.items[0].app == app }
+        let others = shownEntries.filter { $0.items[0].app != app }
+        let wanted = target < low ? target : target - (high - low)
+        let edges = (0...others.count).filter { $0 == 0 || $0 == others.count || others[$0 - 1].items[0].app != others[$0].items[0].app }
+        let edge = edges.min { abs($0 - wanted) < abs($1 - wanted) } ?? others.count
+        return (Array(others[..<edge]) + group + others[edge...], (app, Bar.apps(of: Array(others[..<edge])).count))
+    }
+
+    /// The apps of `entries`, each once, in order.
+    private static func apps(of entries: [Entry]) -> [String] {
+        var seen = Set<String>()
+        return entries.map { $0.items[0].app }.filter { seen.insert($0).inserted }
     }
 
     private func dragItem(of button: BarButton) -> DragItem? {

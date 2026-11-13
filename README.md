@@ -18,15 +18,16 @@ WindowBar needs Accessibility access to see and control windows, and uses undocu
 
 ## Use
 
-- **Left:** one button per window on that screen's current desktop, in the order they were opened.
+- **Left:** one button per window on that screen's current desktop. Apps follow the launcher order: pinned apps in pin order, other apps after them in the order they first showed a window, and an app keeps its place after it restarts. An app's windows sit together, in the order they were opened.
   - Click: bring that window to the front. Click the active window: minimize it.
   - Minimizing the active window, from the bar or with its own yellow button, activates the window right under it, as on Windows. Quick repeated clicks alternate between minimize and restore.
-  - Drag sideways: reorder. Escape or releasing outside the bar cancels. The order survives desktop switches and restarts of WindowBar.
+  - Drag sideways: within the app's own buttons, reorders its windows; anywhere else, moves all of the app's buttons, and its launcher, to the nearest place between two apps. Escape or releasing outside the bar cancels. The order survives desktop switches and restarts of WindowBar.
+  - Closing windows while the pointer is on the bar keeps the buttons' width, so the next one slides under the pointer. They spread out when the pointer leaves.
   - Right-click: Minimize/Restore, Close Window, Quit app.
   - Dimmed: minimized, or its app is hidden.
   - Apps that hide themselves when you click a window's red close button, like Discord, lose that window's button: the app moves to the right as a running app until it's shown again.
   - A red badge (a count or a dot) is the app's Dock badge, such as unread messages.
-  - Bar full: as Windows' "Combine when taskbar is full", an app's windows share one button showing the app's name and its window count, the app with the most windows first, until every button is at least 120 pt wide. Click it to pick a window, right-click for Close All Windows and the app's options. If the bar is still full, the rest are behind the **+N** button at the end.
+  - Bar full: as Windows' "Combine when taskbar is full", an app's windows share one button showing the app's name and its window count, the app with the most windows first, until every button is at least 100 pt wide. A combined app splits again only once its buttons fit with a slot to spare. Click it to pick a window, right-click for Close All Windows and the app's options. If the bar is still full, the rest are behind the **+N** button at the end.
 - **Right (and left), the launchers:** the Dock's pinned apps, Finder first, followed by running apps without a window button and apps set to Keep in Launchers. Click to open. Drag sideways to reorder, as with window buttons; the order is WindowBar's own and survives restarts, the Dock keeps its order. An app keeps its place while its icon is hidden; newly pinned apps go at the end. A pinned app is hidden on every bar while it has a window button on any of them; its window buttons take over. When its last window closes, the pin returns. Right-click → **Keep in Launchers** moves an app to the launchers for good: its windows get no window buttons and its launcher stays: always if it's pinned, while it runs if not. Click the launcher to bring the app forward.
   - Two launcher areas: one at the right end of the bar, where every app starts, and one at the left end, before the window buttons. Drag an icon to the other end of the bar to move it there, or right-click → **Move to Left Side** / **Move to Right Side**. The left area only shows while it has icons. An app keeps its side while its icon is hidden; WindowBar saves it in its preferences (`leftLaunchers`).
   - A dot under an icon means the app is running, as in the Dock.
@@ -85,7 +86,7 @@ The Accessibility permission is tied to the app's code signature. `setup-signing
 
 - Only windows on each screen's current desktop.
 - Native tabs: only the selected tab of a tab group gets a button.
-- Custom order is not saved across restarts of WindowBar.
+- When an app restarts, its windows keep the app's place but not their order among each other.
 - An app that refuses to be resized keeps its bottom edge under the bar.
 - An app that hides itself on ⌘W instead of the red close button keeps a dimmed window button.
 - No window previews.

@@ -155,7 +155,7 @@ struct ModelTests {
         check(five.shown == 5 && abs(five.width - 197.6) < 0.001, "five windows fit")
         check(BarLayout.windows(count: 2, available: 1000, gap: 3).width == 220, "button width is capped")
         let many = BarLayout.windows(count: 20, available: 1000, gap: 3)
-        check(many.shown == 7 && many.width >= 120, "too many windows: as many as fit, the rest in overflow")
+        check(many.shown == 9 && many.width >= BarLayout.minWidth, "too many windows: as many as fit, the rest in overflow")
         check(BarLayout.windows(count: 0, available: 1000, gap: 3) == (0, 0), "no windows")
         check(BarLayout.windows(count: 3, available: 50, gap: 3).shown == 0, "no room: everything goes to overflow")
     }

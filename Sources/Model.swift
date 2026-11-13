@@ -235,6 +235,25 @@ struct LauncherOrder {
         }
     }
 
+    /// Gives apps that have no place yet one at the end, `known` first (pins, so a new app doesn't jump ahead of them).
+    mutating func rank(_ apps: [String], known: [String]) {
+        guard apps.contains(where: { !keys.contains($0) }) else { return }
+        keys = arranged(known.filter { !keys.contains($0) } + apps)
+    }
+
+    /// Window buttons grouped by app, the groups in this order and apps without a place after them, in the order they first appear.
+    /// Within a group, `ids` keeps its order.
+    func grouped(_ ids: [WindowID], app: (WindowID) -> String?) -> [WindowID] {
+        let rank = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var first: [String: Int] = [:]
+        let place = ids.enumerated().map { index, id -> (Int, Int, Int) in
+            let key = app(id) ?? "pid:\(id.pid)"
+            if first[key] == nil { first[key] = index }
+            return (rank[key] ?? keys.count, first[key]!, index)
+        }
+        return ids.indices.sorted { place[$0] < place[$1] }.map { ids[$0] }
+    }
+
     private func arranged(_ items: [String]) -> [String] {
         var seen = Set(keys)
         return keys + items.filter { seen.insert($0).inserted }
@@ -242,8 +261,10 @@ struct LauncherOrder {
 }
 
 enum BarLayout {
+    static let minWidth: CGFloat = 100
+
     /// How many window buttons fit and how wide each is. If not all fit, room is kept for the overflow button.
-    static func windows(count: Int, available: CGFloat, gap: CGFloat, minWidth: CGFloat = 120, maxWidth: CGFloat = 220, overflowWidth: CGFloat = 44) -> (shown: Int, width: CGFloat) {
+    static func windows(count: Int, available: CGFloat, gap: CGFloat, minWidth: CGFloat = minWidth, maxWidth: CGFloat = 220, overflowWidth: CGFloat = 44) -> (shown: Int, width: CGFloat) {
         guard count > 0, available > 0 else { return (0, 0) }
         let fitAll = (available + gap) / CGFloat(count) - gap
         if fitAll >= minWidth { return (count, min(maxWidth, fitAll)) }
@@ -254,8 +275,9 @@ enum BarLayout {
 
     /// The apps whose windows share one button, as Windows' "Combine when taskbar is full": only when not every window
     /// gets a button of at least `minWidth`, the app with the most windows first, until the buttons fit.
-    /// `apps` names each window's app, in bar order.
-    static func combined(_ apps: [String], available: CGFloat, gap: CGFloat, minWidth: CGFloat = 120) -> Set<String> {
+    /// Apps in `previous` stay combined until their windows fit with a slot to spare, so one window more or less doesn't
+    /// flip an app back and forth. `apps` names each window's app, in bar order.
+    static func combined(_ apps: [String], available: CGFloat, gap: CGFloat, minWidth: CGFloat = minWidth, previous: Set<String> = []) -> Set<String> {
         let fit = Int((available + gap) / (minWidth + gap))
         var counts: [String: Int] = [:]
         var first: [String: Int] = [:]
@@ -264,11 +286,15 @@ enum BarLayout {
             if first[app] == nil { first[app] = index }
         }
         let candidates = counts.filter { $0.value > 1 }.keys.sorted { (counts[$0]!, -first[$0]!) > (counts[$1]!, -first[$1]!) }
-        var buttons = apps.count
-        var combined = Set<String>()
-        for app in candidates where buttons > fit {
+        var combined = Set(candidates.filter(previous.contains))
+        var buttons = apps.count - combined.reduce(0) { $0 + counts[$1]! - 1 }
+        for app in candidates where buttons > fit && !combined.contains(app) {
             combined.insert(app)
             buttons -= counts[app]! - 1
+        }
+        for app in candidates.reversed() where combined.contains(app) && buttons + counts[app]! - 1 < fit {
+            combined.remove(app)
+            buttons += counts[app]! - 1
         }
         return combined
     }
