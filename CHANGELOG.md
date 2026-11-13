@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- When the bar is full, an app's windows share one button with the app's name and window count, like Windows' "Combine when taskbar is full". The app with the most windows is combined first, only as many as needed for every button to be at least 100 pt wide. Click to pick a window from a list; right-click for Close All Windows, the app's options and Quit. Combined buttons can be dragged like window buttons.
+- When the bar is full, an app's windows share one button with the app's name and window count, like Windows' "Combine when taskbar is full". The app with the most windows is combined first, only as many as needed for every button to be at least 80 pt wide. Click to pick a window from a list; right-click for Close All Windows, the app's options and Quit. Combined buttons can be dragged like window buttons.
 - A second launcher area at the left end of the bar, before the window buttons. Drag a launcher to the other end of the bar, or right-click it → **Move to Left Side** / **Move to Right Side**. The left area only shows while it has icons; each app's side is saved in WindowBar's preferences (`leftLaunchers`).
 - Right-click an app → **Keep in Launchers**: the app only shows as a launcher on the right, also while it has windows; its windows get no window buttons. Works for pinned and unpinned apps, saved in WindowBar's preferences (`keptLaunchers`).
 
@@ -11,7 +11,7 @@
 - Window buttons follow the launcher order, so an app's windows always land in the same place relative to the other apps, whichever app was started first and also after an app restarts. An app gets its place when its first window shows, after the pinned apps; pinned apps' windows follow the pin order. An app's windows always sit together.
 - Dragging a window button within its app's buttons reorders that app's windows. Dragging it anywhere else moves all of the app's buttons to the nearest place between two apps and moves the app's launcher in the same way.
 - While the pointer is on the bar, closing a window keeps the other buttons' width, so the next button slides under the pointer, as Chrome does with tabs. The bar spreads the buttons out again when the pointer leaves.
-- Window buttons can be as narrow as 100 pt before an app's windows are combined, instead of 120 pt.
+- Window buttons are 20% shorter: at most 176 pt wide instead of 220 pt, and as narrow as 80 pt instead of 120 pt before an app's windows are combined.
 - A combined app only splits into separate buttons again once they fit with a slot to spare, so one window opening or closing no longer flips it back and forth.
 - The launchers, the app icons on the right, can be dragged sideways to reorder them, running apps that aren't pinned too. The order is WindowBar's own, saved in its preferences (`launcherOrder`); the Dock keeps its order and isn't restarted.
 - Pinned apps sit at the right end of the bar, window buttons start at the left.

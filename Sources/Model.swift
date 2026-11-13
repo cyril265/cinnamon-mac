@@ -261,10 +261,11 @@ struct LauncherOrder {
 }
 
 enum BarLayout {
-    static let minWidth: CGFloat = 100
+    static let minWidth: CGFloat = 80
+    static let maxWidth: CGFloat = 176
 
     /// How many window buttons fit and how wide each is. If not all fit, room is kept for the overflow button.
-    static func windows(count: Int, available: CGFloat, gap: CGFloat, minWidth: CGFloat = minWidth, maxWidth: CGFloat = 220, overflowWidth: CGFloat = 44) -> (shown: Int, width: CGFloat) {
+    static func windows(count: Int, available: CGFloat, gap: CGFloat, minWidth: CGFloat = minWidth, maxWidth: CGFloat = maxWidth, overflowWidth: CGFloat = 44) -> (shown: Int, width: CGFloat) {
         guard count > 0, available > 0 else { return (0, 0) }
         let fitAll = (available + gap) / CGFloat(count) - gap
         if fitAll >= minWidth { return (count, min(maxWidth, fitAll)) }
