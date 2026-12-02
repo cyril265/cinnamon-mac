@@ -46,6 +46,8 @@ private final class AppSession {
     /// A window couldn't be read since the last complete scan.
     var missed = false
     var lastScan = Date.distantPast
+    /// Its Accessibility stopped answering, so the window states are the last ones read, and minimizing goes unseen.
+    var unreachable = false
     /// Complete scans in a row that found nothing new. Quiet apps are reconciled less often.
     var quiet = 0
     /// Something changed since the last complete scan.
@@ -88,6 +90,8 @@ private struct WindowRecord {
     /// Listed by Accessibility in the latest scan of its app. Accessibility only lists windows on shown desktops.
     var listed = true
     var onscreen = true
+    /// Classified while its app's Accessibility answers, and kept as it was while it doesn't.
+    var inactiveTab = false
 }
 
 private struct WindowValues {
@@ -584,12 +588,18 @@ final class WindowWorker {
             break
         default:
             count(error, "windows")
+            app.unreachable = isOutage(error)
+            if app.unreachable, let alive = alive() {
+                let closed = records.keys.filter { $0.pid == app.pid && $0.session == app.serial && $0.window < syntheticIDs && !alive.contains($0.window) }
+                for id in closed { removeWindow(id, in: app, reason: "closed") }
+            }
             app.slowDown()
             log.debug("app \(app.pid) busy (\(error.rawValue)), retrying in \(app.backoff) s")
             return true
         }
 
         app.lastScan = Date()
+        app.unreachable = false
         var complete = true
         var slow = false
         var listed = Set<WindowID>()
@@ -796,14 +806,20 @@ final class WindowWorker {
     }
 
     private func publish() {
+        for (id, record) in records where apps[id.pid]?.unreachable != true {
+            // A native tab that isn't selected is a non-minimized window the window server has ordered out
+            let current = Placement.onCurrentSpace(spaces: record.spaces, spaceMap: spaceMap)
+            records[id]?.inactiveTab = current != false && !record.minimized && apps[id.pid]?.hidden != true && !record.onscreen
+        }
         let windows = records.values.sorted { $0.sequence < $1.sequence }.map { record -> WindowSnapshot in
             let hidden = apps[record.id.pid]?.hidden ?? false
+            let unreachable = apps[record.id.pid]?.unreachable ?? false
             let current = Placement.onCurrentSpace(spaces: record.spaces, spaceMap: spaceMap)
             // Accessibility listing it, or SkyLight placing it on a current desktop while it's shown, minimized or
-            // hidden, both count: the second keeps windows of a busy app visible when their desktop comes back
-            let present = record.listed || (current == true && (record.onscreen || record.minimized || hidden))
-            // A native tab that isn't selected is a non-minimized window the window server has ordered out
-            let inactiveTab = !record.minimized && !hidden && !record.onscreen
+            // hidden, both count: the second keeps windows of a busy app visible when their desktop comes back.
+            // Without Accessibility, minimizing goes unseen, so its windows stay while on a current desktop.
+            let present = record.listed || (current == true && (record.onscreen || record.minimized || hidden || unreachable))
+            let inactiveTab = record.inactiveTab && !record.onscreen
             return WindowSnapshot(id: record.id, launch: apps[record.id.pid]?.launch, title: record.title, minimized: record.minimized, hidden: hidden, display: record.display,
                                   visible: present && current != false && !inactiveTab && !dismissed.contains(record.id))
         }
@@ -825,8 +841,22 @@ final class WindowWorker {
         let id = record.id
         focusIntent = id
         focusIntentAt = Date()
-        if app.hidden { count(AXUIElementSetAttributeValue(app.element, kAXHiddenAttribute as CFString, kCFBooleanFalse), "unhide") }
-        if record.minimized { setMinimized(record, false) }
+        var unreachable = false
+        if app.hidden {
+            let error = AXUIElementSetAttributeValue(app.element, kAXHiddenAttribute as CFString, kCFBooleanFalse)
+            count(error, "unhide")
+            unreachable = isOutage(error)
+        }
+        var value: CFTypeRef?
+        let read = record.minimized ? .success : AXUIElementCopyAttributeValue(record.element, kAXMinimizedAttribute as CFString, &value)
+        if record.minimized || (value as? NSNumber)?.boolValue == true {
+            unreachable = isOutage(setMinimized(record, false)) || unreachable
+        } else if isOutage(read), !onScreen(record.id.window) {
+            unreachable = true
+        }
+        // An app whose Accessibility stopped answering can't be unminimized or unhidden through it; reopen it like
+        // the Dock does, which brings back its window
+        if unreachable { reopen(app) }
         bringForward(record, app)
 
         // Check that keyboard focus really landed on this window, and correct it once, unless the user has moved on
@@ -887,8 +917,31 @@ final class WindowWorker {
         focus(next, nextApp)
     }
 
-    private func setMinimized(_ record: WindowRecord, _ minimized: Bool) {
-        count(AXUIElementSetAttributeValue(record.element, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse), "minimize")
+    @discardableResult
+    private func setMinimized(_ record: WindowRecord, _ minimized: Bool) -> AXError {
+        let error = AXUIElementSetAttributeValue(record.element, kAXMinimizedAttribute as CFString, minimized ? kCFBooleanTrue : kCFBooleanFalse)
+        count(error, "minimize")
+        return error
+    }
+
+    private func isOutage(_ error: AXError) -> Bool { error == .apiDisabled || error == .cannotComplete }
+
+    private func onScreen(_ window: CGWindowID) -> Bool {
+        guard window < syntheticIDs else { return true }
+        guard let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[String: Any]])?.first else { return false }
+        return (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+    }
+
+    private func reopen(_ app: AppSession) {
+        let pid = app.pid, launch = app.launch
+        log.notice("reopening \(pid) without Accessibility")
+        DispatchQueue.main.async {
+            guard let running = NSRunningApplication(processIdentifier: pid), running.launchDate == launch,
+                  let url = running.bundleURL else { return }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        }
     }
 
     private func toggleMaximized(_ element: AXUIElement, pid: pid_t) {
